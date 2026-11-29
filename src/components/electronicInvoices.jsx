@@ -59,10 +59,14 @@ class ElectronicInvoices extends Component {
   run = async (label, action) => {
     this.setState({ busy: true, error: "", notice: "" });
     try {
-      await action();
+      const response = await action();
       await this.refresh();
-      this.setState({ notice: label, busy: false });
+      const result = response && response.data;
+      const outcome = result && result.outcome;
+      this.setState({ notice: (result && result.message) || label, busy: false,
+        noticeKind: ['inconclusive', 'not_found', 'processing', 'busy', 'skip'].includes(outcome) ? 'info' : outcome === 'rejected' ? 'warning' : 'success' });
     } catch (error) {
+      await this.refresh();
       this.setState({ error: this.errorMessage(error, "La acción no pudo completarse."), busy: false });
     }
   };
@@ -180,13 +184,22 @@ class ElectronicInvoices extends Component {
     return "";
   };
 
-  downloadSignedXml = async (invoice) => {
+  statusText = invoice => {
+    if (['accepted', 'accepted_conditional', 'rejected'].includes(invoice.status)) {
+      return invoice.dgii_status || ({ accepted: 'Aceptado', accepted_conditional: 'Aceptado condicional', rejected: 'Rechazado' })[invoice.status];
+    }
+    if (invoice.rfce_status === 'sending') return 'Envío por conciliar';
+    if (invoice.rfce_status === 'uncertain') return 'Resultado incierto';
+    return ({ draft: 'Borrador', ready: 'Listo; pendiente DGII', uncertain: 'Resultado incierto', submitted: 'Enviado', processing: 'En proceso' })[invoice.status] || invoice.status;
+  };
+
+  downloadSignedXml = async (invoice, rfce = false) => {
     try {
-      const response = await http.get(`${invoiceUrl}/${invoice.id}/xml/`, { responseType: "blob" });
+      const response = await http.get(`${invoiceUrl}/${invoice.id}/${rfce ? "rfce-xml" : "xml"}/`, { responseType: "blob" });
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `eCF-${invoice.encf}.xml`;
+      link.download = `${rfce ? "RFCE" : "eCF"}-${invoice.encf}.xml`;
       link.click();
       window.URL.revokeObjectURL(url);
     } catch (error) {
@@ -238,7 +251,7 @@ class ElectronicInvoices extends Component {
           Conserva el XML firmado y su representación impresa.
         </div>
         {error && <div className="alert alert-danger">{error}</div>}
-        {notice && <div className="alert alert-success">{notice}</div>}
+        {notice && <div className={`alert alert-${this.state.noticeKind || "success"}`}>{notice}</div>}
         {loading ? <p>Cargando…</p> : (
           <React.Fragment>
             <h5>Rangos autorizados DGII</h5>
@@ -292,15 +305,20 @@ class ElectronicInvoices extends Component {
             <h5 className="mt-4">Registros e-CF y flujo</h5>
             <select className="form-control mb-3" value={this.state.viewEnvironment} onChange={e => this.setState({ viewEnvironment: e.target.value, recordsPage: 1 })}><option value="prod">Producción</option></select>
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr><th>Fecha y hora</th><th>e-NCF</th><th>Tipo / ambiente</th><th>Factura</th><th>Estado</th><th>Track ID</th><th>Acciones</th></tr></thead><tbody>{invoices.map(invoice => (
-              <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td>{invoice.dgii_status || invoice.rfce_status_text || invoice.status}</td><td>{invoice.track_id || "—"}</td><td className="text-nowrap">
+              <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
+                {this.statusText(invoice)}
+                {invoice.last_error && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary>{invoice.last_error}</details>}
+              </td><td>{invoice.track_id || "—"}</td><td className="text-nowrap">
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
                 {!invoice.encf && <button title="Requiere un rango autorizado vigente" disabled={busy || !sequenceAvailable(invoice)} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.reserve(invoice)}>Reservar</button>}
                 {invoice.encf && !invoice.has_unsigned_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.act(invoice, "build-xml", "XML generado y validado contra XSD.")}>XML</button>}
                 {invoice.has_signed_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice)}>Descargar XML</button>}
                 {invoice.has_unsigned_xml && !invoice.has_signed_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.act(invoice, "sign", "XML firmado y verificado.")}>Firmar</button>}
-                {invoice.has_signed_xml && invoice.status === "ready" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.rfce_status === "draft" && <button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "build-rfce", "RFCE preparado.")}>Crear RFCE</button>}
+                {invoice.has_signed_xml && invoice.status === "ready" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.rfce_status === "draft" && !invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "build-rfce", "RFCE preparado.")}>Crear RFCE</button>}
                 {invoice.rfce_status === "draft" && invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "sign-rfce", "RFCE firmado.")}>Firmar RFCE</button>}
+                {invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice, true)}>XML RFCE</button>}
+                {invoice.environment === "prod" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.has_signed_rfce_xml && ['ready', 'uncertain'].includes(invoice.status) && <button disabled={busy} title="Consulta DGII sin reenviar; sincroniza únicamente respuestas confirmadas." className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.act(invoice, "query-rfce", "Consulta RFCE completada.")}>Consultar RFCE</button>}
                 {invoice.rfce_status === "ready" && <button disabled={busy || Boolean(this.getRFCEOrderBlock(invoice))} title={this.getRFCEOrderBlock(invoice) || "Enviar RFCE según la secuencia DGII."} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "send-rfce", "RFCE enviado; revisa su resultado DGII.")}>Enviar RFCE</button>}
                 {invoice.environment === "cert" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.status === "ready" && invoice.rfce_status === "accepted" && <React.Fragment><button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.downloadSignedXml(invoice)}>XML para portal</button><button disabled={busy} className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.confirmPortalResult(invoice)}>Registrar resultado portal</button></React.Fragment>}
                 {invoice.status === "ready" && !(invoice.document_type === "32" && Number(invoice.invoice_total) < 250000) && <button disabled={busy || Boolean(this.getCertificationOrderBlock(invoice))} title={this.getCertificationOrderBlock(invoice) || "Enviar e-CF según la secuencia DGII."} className="btn btn-sm btn-warning mr-1" onClick={() => this.act(invoice, "send", "e-CF enviado; TrackId registrado.")}>Enviar e-CF</button>}
