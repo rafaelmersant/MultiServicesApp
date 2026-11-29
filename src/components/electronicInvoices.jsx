@@ -184,6 +184,11 @@ class ElectronicInvoices extends Component {
     return "";
   };
 
+  authorizeRFCERetry = invoice => {
+    if (!window.confirm(`DGII informó No encontrado para ${invoice.encf}. Se consultará nuevamente antes de habilitar el reintento. Luego podrás reenviar EXACTAMENTE el mismo RFCE firmado y el mismo e-NCF, conservando el historial. ¿Continuar?`)) return;
+    return this.run("Reintento habilitado; pulsa Enviar RFCE.", () => http.post(`${invoiceUrl}/${invoice.id}/authorize-rfce-retry/`, { confirm_encf: invoice.encf }));
+  };
+
   statusText = invoice => {
     if (['accepted', 'accepted_conditional', 'rejected'].includes(invoice.status)) {
       return invoice.dgii_status || ({ accepted: 'Aceptado', accepted_conditional: 'Aceptado condicional', rejected: 'Rechazado' })[invoice.status];
@@ -319,6 +324,7 @@ class ElectronicInvoices extends Component {
                 {invoice.rfce_status === "draft" && invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "sign-rfce", "RFCE firmado.")}>Firmar RFCE</button>}
                 {invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice, true)}>XML RFCE</button>}
                 {invoice.environment === "prod" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.has_signed_rfce_xml && ['ready', 'uncertain'].includes(invoice.status) && <button disabled={busy} title="Consulta DGII sin reenviar; sincroniza únicamente respuestas confirmadas." className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.act(invoice, "query-rfce", "Consulta RFCE completada.")}>Consultar RFCE</button>}
+                {invoice.environment === "prod" && invoice.document_type === "32" && invoice.has_signed_rfce_xml && ['ready', 'uncertain'].includes(invoice.status) && ['sending', 'uncertain'].includes(invoice.rfce_status) && (invoice.last_error || "").includes("DGII no encontró el comprobante") && <button disabled={busy} title="Vuelve a consultar DGII y permite habilitar el mismo RFCE solo con respuesta No encontrado. No reenvía todavía." className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.authorizeRFCERetry(invoice)}>Habilitar reintento</button>}
                 {invoice.rfce_status === "ready" && <button disabled={busy || Boolean(this.getRFCEOrderBlock(invoice))} title={this.getRFCEOrderBlock(invoice) || "Enviar RFCE según la secuencia DGII."} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.act(invoice, "send-rfce", "RFCE enviado; revisa su resultado DGII.")}>Enviar RFCE</button>}
                 {invoice.environment === "cert" && invoice.document_type === "32" && Number(invoice.invoice_total) < 250000 && invoice.status === "ready" && invoice.rfce_status === "accepted" && <React.Fragment><button disabled={busy} className="btn btn-sm btn-outline-info mr-1" onClick={() => this.downloadSignedXml(invoice)}>XML para portal</button><button disabled={busy} className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.confirmPortalResult(invoice)}>Registrar resultado portal</button></React.Fragment>}
                 {invoice.status === "ready" && !(invoice.document_type === "32" && Number(invoice.invoice_total) < 250000) && <button disabled={busy || Boolean(this.getCertificationOrderBlock(invoice))} title={this.getCertificationOrderBlock(invoice) || "Enviar e-CF según la secuencia DGII."} className="btn btn-sm btn-warning mr-1" onClick={() => this.act(invoice, "send", "e-CF enviado; TrackId registrado.")}>Enviar e-CF</button>}
