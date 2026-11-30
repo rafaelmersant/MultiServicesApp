@@ -1,4 +1,5 @@
 import React, { Component } from "react";
+import { apiErrorMessage } from "../utils/apiErrorMessage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -52,7 +53,7 @@ class ElectronicInvoices extends Component {
   errorMessage = (error, fallback) => {
     const data = error && error.response && error.response.data;
     if (data && data.detail && /credentials|sesión|Token/.test(data.detail)) return "Cierra sesión y vuelve a entrar para acceder al módulo e-CF con un token vigente.";
-    if (data && typeof data === "object") return Object.values(data).flat().join(" ");
+    if (data) return apiErrorMessage(data) || fallback;
     return fallback;
   };
 

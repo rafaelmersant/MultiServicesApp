@@ -1085,12 +1085,24 @@ class InvoiceForm extends Form {
           const payload = {};
           if (this.state.electronicZeroTax) payload.zero_tax_treatment = this.state.electronicZeroTax;
           if (this.state.electronicDueDate) payload.FechaLimitePago = this.state.electronicDueDate.split("-").reverse().join("-");
-          const { data: result } = await http.post(`${environment.apiUrl}/ecf/electronic-invoices/checkout-sale/`, {
+          let { data: result } = await http.post(`${environment.apiUrl}/ecf/electronic-invoices/checkout-sale/`, {
             invoice: invoiceHeader.id, document_type: this.state.data.typeDoc.substring(1), payload, process: electronicReady
           }, { timeout: 120000 });
+          if (electronicReady && result.pending) result = await this.retryPendingElectronicCheckout(result);
           message = result.pending ? `e-CF pendiente: ${result.message}. Continúa desde Facturación e-CF.` : `e-CF ${result.record.encf}: ${result.record.dgii_status || result.record.status}. PDF disponible.`;
         } catch (error) {
           message = "Venta guardada; no se confirmó el proceso e-CF. Revisa Facturación e-CF antes de reintentar. No vuelvas a crear esta venta.";
+          // If the first web request timed out, locate the existing record.
+          // The backend marker prevents an additional automatic attempt.
+          if (electronicReady) {
+            try {
+              const { data: status } = await http.get(`${environment.apiUrl}/ecf/electronic-invoices/sale-status/`, { params: { invoice: invoiceHeader.id } });
+              const result = await this.retryPendingElectronicCheckout({ record: status.record, pending: true });
+              if (result && result.record) message = ["accepted", "accepted_conditional"].includes(result.record.status)
+                ? `e-CF ${result.record.encf}: ${result.record.dgii_status || result.record.status}. PDF disponible.`
+                : `e-CF pendiente: ${result.message || result.record.last_error || "Continúa desde Facturación e-CF."}`;
+            } catch (_) { /* Keep the saved sale and the manual continuation. */ }
+          }
         }
         sessionStorage.setItem("ecfCheckoutNotice", JSON.stringify({ sequence: invoiceHeader.sequence, message }));
         window.location = `/invoice/${invoiceHeader.sequence}`;
@@ -1171,6 +1183,14 @@ class InvoiceForm extends Form {
       toast.error("No se pudo preparar la impresión e-CF con su QR. No se imprimió un ticket tradicional.");
       throw error;
     }
+  };
+
+  retryPendingElectronicCheckout = async result => {
+    const record = result && result.record;
+    if (!record || !record.encf || !["ready", "uncertain"].includes(record.status) || record.automatic_retry_at) return result;
+    this.setState({ electronicNotice: "Venta guardada. Realizando un único reintento automático e-CF…" });
+    const { data } = await http.post(`${environment.apiUrl}/ecf/electronic-invoices/${record.id}/retry-checkout-once/`, {}, { timeout: 120000 });
+    return data;
   };
 
   downloadElectronicRepresentation = async () => {

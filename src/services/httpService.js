@@ -1,4 +1,5 @@
 import axios from "axios";
+import { apiErrorMessage } from "../utils/apiErrorMessage";
 import { environment } from "../settings";
 import { expireSession, hasStoredSession, isSessionActive, isSessionRejection } from "./sessionService";
 import logger from "./logService";
@@ -44,16 +45,9 @@ axios.interceptors.response.use(null, error => {
   } else {
     const { data } = error.response;
 
-    var errors = "";
-    if (data !== "null") {
-      for (var propName in data) {
-        if (data.hasOwnProperty(propName)) {
-          const propValue = data[propName];
-          errors += `${propName} : ${propValue[0]}\n`;
-        }
-      }
+    const errors = apiErrorMessage(data);
+    if (errors) {
       toast.error(errors);
-
       if (errors.includes("invoices header with this sequence already exists")) {
         error.message = "invoice sequence duplicated";
       }
