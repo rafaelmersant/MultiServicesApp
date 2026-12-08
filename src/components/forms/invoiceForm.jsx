@@ -1,5 +1,6 @@
 import React from "react";
 import { includedLineItbis } from "../../utils/includedItbis";
+import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { NavLink } from "react-router-dom";
 import Joi from "joi-browser";
 import { toast } from "react-toastify";
@@ -1215,10 +1216,17 @@ class InvoiceForm extends Form {
     const role = getCurrentUser().role;
     const isNewElectronic = ["E31", "E32"].includes(this.state.data.typeDoc) && !this.state.data.id;
     const untaxedLines = this.state.details.filter(item => Number(item.quantity) > 0 && Number(item.itbis) === 0).length;
+    const electronicRecord = this.state.electronicRecord;
+    const rejectionReason = electronicRecord && electronicRecord.status === "rejected"
+      ? apiErrorMessage(electronicRecord.dgii_messages) || apiErrorMessage(electronicRecord.rfce_messages) || electronicRecord.last_error || "DGII no devolvió un motivo detallado."
+      : "";
 
     return (
       <React.Fragment>
-        {this.state.electronicNotice && <div className="alert alert-info mx-3 invoice-ecf-notice">{this.state.electronicNotice} <a href="/ecf">Abrir Facturación e-CF</a></div>}
+        {this.state.electronicNotice && <div className="alert alert-info mx-3 invoice-ecf-notice">
+          {this.state.electronicNotice} <a href="/ecf">Abrir Facturación e-CF</a>
+          {rejectionReason && <div className="small text-danger mt-1" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><strong>Motivo del rechazo: </strong>{rejectionReason}</div>}
+        </div>}
         {this.state.data.typeDoc === "E31" && !this.state.data.id && <div className="mx-3 mb-3 border rounded p-3">
           <strong>Identificación fiscal del cliente para E31</strong>
           <div className="form-row align-items-end mt-2">

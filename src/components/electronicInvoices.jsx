@@ -12,6 +12,16 @@ const simulationTargets = [["31", "Crédito fiscal", 4], ["32 ≥ 250 mil", "Con
 const certificationSendOrder = ["31", "32", "41", "43", "44", "45", "46", "47", "33", "34"];
 const certificationExpectedCounts = { "31": 4, "32": 2, "41": 2, "43": 2, "44": 2, "45": 2, "46": 2, "47": 2, "33": 1, "34": 2 };
 
+export function invoiceResultDetail(invoice) {
+  const parts = [invoice.last_error];
+  if (invoice.dgii_code != null) parts.push(`Código DGII: ${invoice.dgii_code}`);
+  const messages = apiErrorMessage(invoice.dgii_messages);
+  if (messages) parts.push(messages);
+  const rfceMessages = apiErrorMessage(invoice.rfce_messages);
+  if (rfceMessages && rfceMessages !== messages) parts.push(rfceMessages);
+  return parts.filter(Boolean).join("\n");
+}
+
 export function invoicePage(records, environment, requestedPage) {
   const ordered = records.filter(item => item.environment === environment).sort((a, b) =>
     (Date.parse(b.creation_date) || 0) - (Date.parse(a.creation_date) || 0) || Number(b.id) - Number(a.id));
@@ -313,7 +323,7 @@ class ElectronicInvoices extends Component {
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr><th>Fecha y hora</th><th>e-NCF</th><th>Tipo / ambiente</th><th>Factura</th><th>Estado</th><th>Track ID</th><th>Acciones</th></tr></thead><tbody>{invoices.map(invoice => (
               <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
-                {invoice.last_error && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary>{invoice.last_error}</details>}
+                {invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
               </td><td>{invoice.track_id || "—"}</td><td className="text-nowrap">
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
