@@ -200,6 +200,11 @@ class ElectronicInvoices extends Component {
     return this.run("Reintento habilitado; pulsa Enviar RFCE.", () => http.post(`${invoiceUrl}/${invoice.id}/authorize-rfce-retry/`, { confirm_encf: invoice.encf }));
   };
 
+  retryRejected = invoice => {
+    if (!window.confirm(`Se regenerará y firmará el comprobante de la factura ${invoice.invoice_sequence || invoice.invoice} usando un NUEVO e-NCF autorizado. Se conservará el intento rechazado ${invoice.encf}. No se duplicará la venta ni se moverá inventario. ¿Continuar?`)) return;
+    return this.run("Reintento procesado.", () => http.post(`${invoiceUrl}/${invoice.id}/retry-rejected/`, { confirm_encf: invoice.encf }, { timeout: 120000 }));
+  };
+
   statusText = invoice => {
     if (['accepted', 'accepted_conditional', 'rejected'].includes(invoice.status)) {
       return invoice.dgii_status || ({ accepted: 'Aceptado', accepted_conditional: 'Aceptado condicional', rejected: 'Rechazado' })[invoice.status];
@@ -323,8 +328,9 @@ class ElectronicInvoices extends Component {
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr><th>Fecha y hora</th><th>e-NCF</th><th>Tipo / ambiente</th><th>Factura</th><th>Estado</th><th>Track ID</th><th>Acciones</th></tr></thead><tbody>{invoices.map(invoice => (
               <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
-                {invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
+                {!["accepted", "accepted_conditional"].includes(invoice.status) && invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
               </td><td>{invoice.track_id || "—"}</td><td className="text-nowrap">
+                {invoice.status === "rejected" && invoice.environment === "prod" && ["31", "32"].includes(invoice.document_type) && invoice.invoice && <button disabled={busy} title="Regenera, firma y envía con un nuevo e-NCF; conserva el intento rechazado." className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice)}>Reintentar rechazado</button>}
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
                 {!invoice.encf && <button title="Requiere un rango autorizado vigente" disabled={busy || !sequenceAvailable(invoice)} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.reserve(invoice)}>Reservar</button>}
