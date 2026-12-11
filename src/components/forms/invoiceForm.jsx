@@ -1,5 +1,6 @@
 import React from "react";
 import { includedLineItbis } from "../../utils/includedItbis";
+import { invoiceLineError } from "../../utils/invoiceLineValidation";
 import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { NavLink } from "react-router-dom";
 import Joi from "joi-browser";
@@ -616,6 +617,11 @@ class InvoiceForm extends Form {
         return;
       }
 
+      const lineError = invoiceLineError(line);
+      if (lineError) {
+        toast.error(lineError);
+        return;
+      }
       if (this.state.line.product_id) details.push(line);
 
       this.setState({
@@ -888,6 +894,11 @@ class InvoiceForm extends Form {
   }
 
   async saveInvoice() {
+    const invalidLine = this.state.details.map(invoiceLineError).find(Boolean);
+    if (invalidLine) {
+      toast.error(invalidLine);
+      return false;
+    }
     const isNewInvoice = !this.state.data.id;
     const isElectronic = ["E31", "E32"].includes(this.state.data.typeDoc);
     let electronicReady = true;
@@ -983,6 +994,11 @@ class InvoiceForm extends Form {
   }
 
   async saveOneItem(item) {
+    const lineError = invoiceLineError(item);
+    if (lineError) {
+      toast.error(lineError);
+      return false;
+    }
     const { data: invoiceHeader } = await saveInvoiceHeader(this.state.data);
 
     const detail = {
@@ -1044,6 +1060,11 @@ class InvoiceForm extends Form {
 
   doSubmit = async () => {
     try {
+      const invalidLine = this.state.details.map(invoiceLineError).find(Boolean);
+      if (invalidLine) {
+        toast.error(invalidLine);
+        return false;
+      }
       if (!this.state.data.employee_id) {
       toast.error(
         "Debe especificar el vendedor que registra la factura.",
