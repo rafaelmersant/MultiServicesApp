@@ -1,0 +1,51 @@
+import { ecfTablePage } from "./ecfTablePage";
+
+const rows = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, active: i === 1 || i === 4,
+  document_type: i % 2 ? "31" : "32", authorized_start: i * 100 + 1, authorized_end: (i + 1) * 100,
+  creation_date: `2026-12-${String(i + 1).padStart(2, "0")}T12:00:00Z` }));
+
+test("ranges pin active records, then newest first, and paginate by five", () => {
+  const first = ecfTablePage(rows, 1, 5, undefined, true);
+  expect(first.records.map(row => row.id)).toEqual([5, 2, 12, 11, 10]);
+  expect(first.total).toBe(12);
+  expect(first.pages).toBe(3);
+  expect(ecfTablePage(rows, 3, 5, undefined, true).records).toHaveLength(2);
+  expect(rows[0].id).toBe(1);
+});
+
+test.each(["asc", "desc"])("keeps active ranges first when sorting %s", direction => {
+  const result = ecfTablePage(rows, 1, 20, { key: "authorized_start", direction }, true).records;
+  expect(result.slice(0, 2).every(row => row.active)).toBe(true);
+  expect(result.slice(2).every(row => !row.active)).toBe(true);
+  const active = result.slice(0, 2).map(row => row.authorized_start);
+  expect(active).toEqual(direction === "asc" ? [101, 401] : [401, 101]);
+});
+
+test("invoice numbers sort numerically before pagination", () => {
+  const records = [{ id: 1, invoice_sequence: "100" }, { id: 2, invoice_sequence: "9" }, { id: 3, invoice_sequence: "20" }];
+  expect(ecfTablePage(records, 1, 2, { key: "invoice_sequence", direction: "asc" }).records.map(row => row.invoice_sequence)).toEqual(["9", "20"]);
+});
+
+test("records retain thirty per page and newest-first default", () => {
+  const records = Array.from({ length: 65 }, (_, i) => ({ id: i + 1, creation_date: "2026-12-12T12:00:00Z" }));
+  expect(ecfTablePage(records, 1, 30).records[0].id).toBe(65);
+  expect(ecfTablePage(records, 2, 30).records).toHaveLength(30);
+  expect(ecfTablePage(records, 3, 30).records).toHaveLength(5);
+});
+
+test.each(["asc", "desc"])("missing expiration dates stay last (%s)", direction => {
+  const records = [{ id: 1, due_date: null }, { id: 2, due_date: "2027-12-31" }, { id: 3, due_date: "2028-01-01" }];
+  const result = ecfTablePage(records, 1, 5, { key: "due_date", direction }).records;
+  expect(result[2].id).toBe(1);
+  expect(result[0].id).toBe(direction === "asc" ? 2 : 3);
+});
+
+test("sorts statuses by their displayed label", () => {
+  const records = [{ id: 1, status: "ready" }, { id: 2, status: "rejected" }, { id: 3, status: "accepted" }, { id: 4, status: "ready", rfce_status: "sending" }];
+  expect(ecfTablePage(records, 1, 30, { key: "status", direction: "asc" }).records.map(row => row.id)).toEqual([3, 4, 1, 2]);
+});
+
+test("clamps invalid pages after refreshed data changes", () => {
+  expect(ecfTablePage(rows, 99, 5).page).toBe(3);
+  expect(ecfTablePage([], 99, 5)).toMatchObject({ records: [], page: 1, pages: 1, total: 0 });
+});

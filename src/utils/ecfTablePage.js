@@ -1,0 +1,32 @@
+const numericFields = ["document_type", "authorized_start", "authorized_end", "current", "invoice_sequence", "active"];
+const statusLabels = { accepted: "Aceptado", accepted_conditional: "Aceptado condicional", rejected: "Rechazado", ready: "Listo; pendiente DGII", uncertain: "Resultado incierto", draft: "Borrador", submitted: "Enviado", processing: "En proceso" };
+
+function value(row, key) {
+  if (key === "status") {
+    if (["accepted", "accepted_conditional", "rejected"].includes(row.status)) return row.dgii_status || statusLabels[row.status];
+    if (row.rfce_status === "sending") return "Envío por conciliar";
+    if (row.rfce_status === "uncertain") return "Resultado incierto";
+    return statusLabels[row.status] || row.status;
+  }
+  if (key === "creation_date" || key === "due_date") return row[key] ? Date.parse(row[key]) : null;
+  if (numericFields.includes(key)) return row[key] == null ? null : Number(row[key]);
+  return row[key];
+}
+
+export function ecfTablePage(records, requestedPage, pageSize, sort = { key: "creation_date", direction: "desc" }, pinActive = false) {
+  const ordered = [...records].sort((a, b) => {
+    if (pinActive && Boolean(a.active) !== Boolean(b.active)) return a.active ? -1 : 1;
+    const left = value(a, sort.key), right = value(b, sort.key);
+    const emptyLeft = left == null || left === "" || Number.isNaN(left);
+    const emptyRight = right == null || right === "" || Number.isNaN(right);
+    if (emptyLeft !== emptyRight) return emptyLeft ? 1 : -1;
+    let compared = emptyLeft ? 0 : typeof left === "number" && typeof right === "number"
+      ? left - right : String(left).localeCompare(String(right), "es", { numeric: true, sensitivity: "base" });
+    if (sort.key === "authorized_start" && !compared) compared = Number(a.authorized_end) - Number(b.authorized_end);
+    return compared * (sort.direction === "desc" ? -1 : 1)
+      || (Date.parse(b.creation_date) || 0) - (Date.parse(a.creation_date) || 0) || Number(b.id) - Number(a.id);
+  });
+  const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
+  const page = Math.max(1, Math.min(requestedPage, pages));
+  return { records: ordered.slice((page - 1) * pageSize, page * pageSize), total: ordered.length, pages, page };
+}

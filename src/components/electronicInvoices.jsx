@@ -1,5 +1,6 @@
 import React, { Component } from "react";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
+import { ecfTablePage } from "../utils/ecfTablePage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -22,12 +23,8 @@ export function invoiceResultDetail(invoice) {
   return parts.filter(Boolean).join("\n");
 }
 
-export function invoicePage(records, environment, requestedPage) {
-  const ordered = records.filter(item => item.environment === environment).sort((a, b) =>
-    (Date.parse(b.creation_date) || 0) - (Date.parse(a.creation_date) || 0) || Number(b.id) - Number(a.id));
-  const pages = Math.max(1, Math.ceil(ordered.length / 30));
-  const page = Math.max(1, Math.min(requestedPage, pages));
-  return { records: ordered.slice((page - 1) * 30, page * 30), total: ordered.length, pages, page };
+export function invoicePage(records, environment, requestedPage, sort) {
+  return ecfTablePage(records.filter(item => item.environment === environment), requestedPage, 30, sort);
 }
 
 class ElectronicInvoices extends Component {
@@ -35,7 +32,9 @@ class ElectronicInvoices extends Component {
     invoices: [], sequences: [], sales: [], loading: true, busy: false, error: "", notice: "",
     salesStartDate: "2026-11-09", selectedSale: "", documentType: "32", environment: "prod",
     sequenceType: "32", sequenceEnvironment: "prod", rangeStart: "", rangeEnd: "", dueDate: "",
-    recordsPage: 1, fiscalOverrides: "{}", authorizationReference: "", zeroTaxTreatment: "", configuredEnvironment: "", viewEnvironment: "prod"
+    recordsPage: 1, sequencesPage: 1,
+    recordsSort: { key: "creation_date", direction: "desc" }, sequencesSort: { key: "creation_date", direction: "desc" },
+    fiscalOverrides: "{}", authorizationReference: "", zeroTaxTreatment: "", configuredEnvironment: "", viewEnvironment: "prod"
   };
 
   async componentDidMount() {
@@ -255,10 +254,36 @@ class ElectronicInvoices extends Component {
     }
   };
 
+  sortTable = (table, key) => {
+    this.setState(previous => ({
+      [`${table}Sort`]: { key, direction: previous[`${table}Sort`].key === key
+        ? (previous[`${table}Sort`].direction === "asc" ? "desc" : "asc") : key === "creation_date" || key === "active" ? "desc" : "asc" },
+      [`${table}Page`]: 1,
+    }));
+  };
+
+  sortHeader = (table, key, label) => {
+    const sort = this.state[`${table}Sort`];
+    return <th key={key} aria-sort={sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" className="btn btn-link p-0 text-dark font-weight-bold text-left" style={{ fontSize: "inherit" }}
+        onClick={() => this.sortTable(table, key)} title={table === "sequences" ? "Ordenar; los rangos activos siempre aparecen primero" : "Ordenar por esta columna"}>
+        {label}<span className="small ml-1" aria-hidden="true">{sort.key === key ? (sort.direction === "asc" ? "▲" : "▼") : "↕"}</span>
+      </button>
+    </th>;
+  };
+
+  sequenceDate = (date, dateOnly = false) => {
+    if (!date) return "—";
+    const value = new Date(dateOnly ? `${date}T00:00:00-04:00` : date);
+    return dateOnly ? value.toLocaleDateString("es-DO", { timeZone: "America/Santo_Domingo" })
+      : value.toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" });
+  };
+
   render() {
     const { sequences, sales, loading, busy, error, notice } = this.state;
     const canConfigure = ["Admin", "Owner"].includes((getCurrentUser() || {}).role);
-    const listing = invoicePage(this.state.invoices, this.state.viewEnvironment, this.state.recordsPage);
+    const listing = invoicePage(this.state.invoices, this.state.viewEnvironment, this.state.recordsPage, this.state.recordsSort);
+    const sequenceListing = ecfTablePage(sequences, this.state.sequencesPage, 5, this.state.sequencesSort, true);
     const invoices = listing.records;
     const sequenceAvailable = invoice => sequences.some(s => s.document_type === invoice.document_type && s.environment === invoice.environment && s.active && (s.current === null || Number(s.current) < Number(s.authorized_end)) && s.authorized_start && s.authorized_end && (!s.due_date || s.due_date >= this.localDate()));
     const maxRange = this.state.sequenceEnvironment === "prod" ? "9999999999" : "10000000";
@@ -286,7 +311,16 @@ class ElectronicInvoices extends Component {
               <div className="form-group col-md-2"><button disabled={busy || !canConfigure} className="btn btn-outline-primary">Guardar rango</button></div>
               {this.state.sequenceEnvironment === "prod" && <div className="col-12 mb-2"><small>Puedes agregar próximos rangos autorizados antes de agotar el actual. Se consume primero el rango vigente disponible con menor inicio y luego el siguiente. No se permiten rangos solapados.</small></div>}
             </form>
-            {sequences.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr><th>Tipo</th><th>Ambiente</th><th>Rango DGII</th><th>Último reservado</th><th>Activa</th></tr></thead><tbody>{sequences.map(s => <tr key={s.id}><td>{s.document_type}</td><td>{s.environment}</td><td>{s.authorized_start || "—"} – {s.authorized_end || "—"}</td><td>{s.current || "—"}</td><td>{s.active ? "Sí" : "No"}</td></tr>)}</tbody></table></div> : <p>No hay rangos configurados.</p>}
+            {sequences.length ? <React.Fragment><div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
+              {[["document_type", "Tipo"], ["environment", "Ambiente"], ["authorized_start", "Rango DGII"], ["current", "Último reservado"], ["active", "Activa"], ["due_date", "Vencimiento"], ["creation_date", "Fecha agregada"]].map(([key, label]) => this.sortHeader("sequences", key, label))}
+            </tr></thead><tbody>{sequenceListing.records.map(s => <tr key={s.id}><td>{s.document_type}</td><td>{s.environment}</td><td>{s.authorized_start || "—"} – {s.authorized_end || "—"}</td><td>{s.current || "—"}</td><td>{s.active ? "Sí" : "No"}</td><td className="text-nowrap">{this.sequenceDate(s.due_date, true)}</td><td className="text-nowrap">{this.sequenceDate(s.creation_date)}</td></tr>)}</tbody></table></div>
+              <div className="d-flex align-items-center justify-content-between mb-3">
+                <small>{(sequenceListing.page - 1) * 5 + 1}–{Math.min(sequenceListing.page * 5, sequenceListing.total)} de {sequenceListing.total} rangos</small>
+                <div><button type="button" className="btn btn-sm btn-outline-secondary mr-2" disabled={sequenceListing.page === 1} onClick={() => this.setState({ sequencesPage: sequenceListing.page - 1 })}>Anterior</button>
+                  <span>Página {sequenceListing.page} de {sequenceListing.pages}</span>
+                  <button type="button" className="btn btn-sm btn-outline-secondary ml-2" disabled={sequenceListing.page === sequenceListing.pages} onClick={() => this.setState({ sequencesPage: sequenceListing.page + 1 })}>Siguiente</button></div>
+              </div>
+            </React.Fragment> : <p>No hay rangos configurados.</p>}
 
             {this.state.viewEnvironment === "cert" && <React.Fragment>
             <h5 className="mt-4">Objetivos Paso 4 · resultados locales de certificación</h5>
@@ -325,7 +359,9 @@ class ElectronicInvoices extends Component {
 
             <h5 className="mt-4">Registros e-CF y flujo</h5>
             <select className="form-control mb-3" value={this.state.viewEnvironment} onChange={e => this.setState({ viewEnvironment: e.target.value, recordsPage: 1 })}><option value="prod">Producción</option></select>
-            {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr><th>Fecha y hora</th><th>e-NCF</th><th>Tipo / ambiente</th><th>Factura</th><th>Estado</th><th>Track ID</th><th>Acciones</th></tr></thead><tbody>{invoices.map(invoice => (
+            {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
+              {[["creation_date", "Fecha y hora"], ["encf", "e-NCF"], ["document_type", "Tipo / ambiente"], ["invoice_sequence", "Factura"], ["status", "Estado"], ["track_id", "Track ID"]].map(([key, label]) => this.sortHeader("records", key, label))}<th>Acciones</th>
+            </tr></thead><tbody>{invoices.map(invoice => (
               <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
                 {!["accepted", "accepted_conditional"].includes(invoice.status) && invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
