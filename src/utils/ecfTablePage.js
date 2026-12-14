@@ -9,14 +9,24 @@ export function remainingNCFs(sequence) {
   return Math.max(0, end - Math.max(start - 1, current));
 }
 
+export function ecfStatusText(row) {
+  if (["accepted", "accepted_conditional", "rejected"].includes(row.status)) return row.dgii_status || statusLabels[row.status];
+  if (row.rfce_status === "sending") return "Envío por conciliar";
+  if (row.rfce_status === "uncertain") return "Resultado incierto";
+  return statusLabels[row.status] || row.status;
+}
+
+export function filterEcfRecords(records, filters = {}) {
+  const encf = (filters.encf || "").trim().toLowerCase();
+  const invoice = (filters.invoice || "").trim();
+  return records.filter(row => (!encf || (row.encf || "").toLowerCase().includes(encf))
+    && (!invoice || String(row.invoice_sequence == null ? "" : row.invoice_sequence).includes(invoice))
+    && (!filters.status || ecfStatusText(row) === filters.status));
+}
+
 function value(row, key) {
   if (key === "available") return remainingNCFs(row);
-  if (key === "status") {
-    if (["accepted", "accepted_conditional", "rejected"].includes(row.status)) return row.dgii_status || statusLabels[row.status];
-    if (row.rfce_status === "sending") return "Envío por conciliar";
-    if (row.rfce_status === "uncertain") return "Resultado incierto";
-    return statusLabels[row.status] || row.status;
-  }
+  if (key === "status") return ecfStatusText(row);
   if (key === "creation_date" || key === "due_date") return row[key] ? Date.parse(row[key]) : null;
   if (numericFields.includes(key)) return row[key] == null ? null : Number(row[key]);
   return row[key];

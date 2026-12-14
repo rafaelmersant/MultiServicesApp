@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
-import { ecfTablePage, remainingNCFs } from "../utils/ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords, ecfStatusText } from "../utils/ecfTablePage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -24,8 +24,8 @@ export function invoiceResultDetail(invoice) {
   return parts.filter(Boolean).join("\n");
 }
 
-export function invoicePage(records, environment, requestedPage, sort) {
-  return ecfTablePage(records.filter(item => item.environment === environment), requestedPage, 30, sort);
+export function invoicePage(records, environment, requestedPage, sort, filters) {
+  return ecfTablePage(filterEcfRecords(records.filter(item => item.environment === environment), filters), requestedPage, 30, sort);
 }
 
 class ElectronicInvoices extends Component {
@@ -34,6 +34,7 @@ class ElectronicInvoices extends Component {
     salesStartDate: "2026-11-09", selectedSale: "", documentType: "32", environment: "prod",
     sequenceType: "32", sequenceEnvironment: "prod", rangeStart: "", rangeEnd: "", dueDate: "",
     recordsPage: 1, sequencesPage: 1,
+    recordsFilters: { encf: "", invoice: "", status: "" },
     recordsSort: { key: "creation_date", direction: "desc" }, sequencesSort: { key: "creation_date", direction: "desc" },
     fiscalOverrides: "{}", authorizationReference: "", zeroTaxTreatment: "", configuredEnvironment: "", viewEnvironment: "prod"
   };
@@ -205,13 +206,10 @@ class ElectronicInvoices extends Component {
     return this.run("Reintento procesado.", () => http.post(`${invoiceUrl}/${invoice.id}/retry-rejected/`, { confirm_encf: invoice.encf }, { timeout: 120000 }));
   };
 
-  statusText = invoice => {
-    if (['accepted', 'accepted_conditional', 'rejected'].includes(invoice.status)) {
-      return invoice.dgii_status || ({ accepted: 'Aceptado', accepted_conditional: 'Aceptado condicional', rejected: 'Rechazado' })[invoice.status];
-    }
-    if (invoice.rfce_status === 'sending') return 'Envío por conciliar';
-    if (invoice.rfce_status === 'uncertain') return 'Resultado incierto';
-    return ({ draft: 'Borrador', ready: 'Listo; pendiente DGII', uncertain: 'Resultado incierto', submitted: 'Enviado', processing: 'En proceso' })[invoice.status] || invoice.status;
+  statusText = ecfStatusText;
+
+  filterRecords = ({ currentTarget: { name, value } }) => {
+    this.setState(previous => ({ recordsFilters: { ...previous.recordsFilters, [name]: value }, recordsPage: 1 }));
   };
 
   downloadSignedXml = async (invoice, rfce = false) => {
@@ -283,7 +281,8 @@ class ElectronicInvoices extends Component {
   render() {
     const { sequences, sales, loading, busy, error, notice } = this.state;
     const canConfigure = ["Admin", "Owner"].includes((getCurrentUser() || {}).role);
-    const listing = invoicePage(this.state.invoices, this.state.viewEnvironment, this.state.recordsPage, this.state.recordsSort);
+    const listing = invoicePage(this.state.invoices, this.state.viewEnvironment, this.state.recordsPage, this.state.recordsSort, this.state.recordsFilters);
+    const statuses = [...new Set(this.state.invoices.filter(item => item.environment === this.state.viewEnvironment).map(ecfStatusText))].filter(Boolean).sort((a, b) => a.localeCompare(b, "es"));
     const sequenceListing = ecfTablePage(sequences, this.state.sequencesPage, 5, this.state.sequencesSort, true);
     const invoices = listing.records;
     const sequenceAvailable = invoice => sequences.some(s => s.document_type === invoice.document_type && s.environment === invoice.environment && s.active && (s.current === null || Number(s.current) < Number(s.authorized_end)) && s.authorized_start && s.authorized_end && (!s.due_date || s.due_date >= this.localDate()));
@@ -360,6 +359,12 @@ class ElectronicInvoices extends Component {
 
             <h5 className="mt-4">Registros e-CF y flujo</h5>
             <select className="form-control mb-3" value={this.state.viewEnvironment} onChange={e => this.setState({ viewEnvironment: e.target.value, recordsPage: 1 })}><option value="prod">Producción</option></select>
+            <div className="form-row align-items-end mb-3">
+              <div className="col-md-4 mb-2 mb-md-0"><label htmlFor="ecf-filter-encf">e-NCF</label><input id="ecf-filter-encf" name="encf" type="search" className="form-control form-control-sm" placeholder="Buscar e-NCF…" value={this.state.recordsFilters.encf} onChange={this.filterRecords} /></div>
+              <div className="col-md-3 mb-2 mb-md-0"><label htmlFor="ecf-filter-invoice">Factura</label><input id="ecf-filter-invoice" name="invoice" type="search" inputMode="numeric" className="form-control form-control-sm" placeholder="Número de factura…" value={this.state.recordsFilters.invoice} onChange={this.filterRecords} /></div>
+              <div className="col-md-4 mb-2 mb-md-0"><label htmlFor="ecf-filter-status">Estado</label><select id="ecf-filter-status" name="status" className="form-control form-control-sm" value={this.state.recordsFilters.status} onChange={this.filterRecords}><option value="">Todos</option>{statuses.map(status => <option key={status} value={status}>{status}</option>)}</select></div>
+              <div className="col-md-1"><button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => this.setState({ recordsFilters: { encf: "", invoice: "", status: "" }, recordsPage: 1 })}>Limpiar</button></div>
+            </div>
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
               {[["creation_date", "Fecha y hora"], ["encf", "e-NCF"], ["invoice_sequence", "Factura"], ["status", "Estado"]].map(([key, label]) => this.sortHeader("records", key, label))}<th>Acciones</th>
             </tr></thead><tbody>{invoices.map(invoice => (
@@ -385,7 +390,7 @@ class ElectronicInvoices extends Component {
                 {invoice.track_id && ["submitted", "processing", "uncertain"].includes(invoice.status) && <button disabled={busy} className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.act(invoice, "query-result", "Estado DGII consultado.")}>Consultar</button>}
                 {["accepted", "accepted_conditional"].includes(invoice.status) && invoice.environment === "cert" && invoice.representation_identity_current === false ? <span className="badge badge-warning" title="El XML firmado no coincide con los datos legales actuales; se requiere un nuevo e-CF.">RI bloqueada: identidad firmada distinta</span> : ["accepted", "accepted_conditional"].includes(invoice.status) && (invoice.has_representation_pdf ? <button className="btn btn-sm btn-success" onClick={() => this.downloadRepresentation(invoice)}>PDF RI</button> : <button disabled={busy} className="btn btn-sm btn-outline-success" onClick={() => this.buildRepresentation(invoice)}>Generar RI</button>)}
               </td></tr>
-            ))}</tbody></table></div> : <p>No hay registros e-CF todavía.</p>}
+            ))}</tbody></table></div> : <p>No hay registros e-CF que coincidan con la búsqueda.</p>}
             {listing.total > 0 && <div className="d-flex align-items-center justify-content-between mb-3">
               <small>{(listing.page - 1) * 30 + 1}–{Math.min(listing.page * 30, listing.total)} de {listing.total} registros</small>
               <div>

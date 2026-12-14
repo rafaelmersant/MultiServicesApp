@@ -1,4 +1,38 @@
-import { ecfTablePage, remainingNCFs } from "./ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords } from "./ecfTablePage";
+
+const searchable = [
+  { id: 1, encf: "E310000000034", invoice_sequence: 79784, status: "rejected" },
+  { id: 2, encf: "E320000002266", invoice_sequence: 80300, status: "accepted" },
+  { id: 3, encf: "E320000002265", invoice_sequence: 80299, status: "ready", rfce_status: "sending" },
+  { id: 4, encf: null, invoice_sequence: null, status: "draft" },
+];
+
+test("searches partial e-NCF case-insensitively and trims whitespace", () => {
+  expect(filterEcfRecords(searchable, { encf: " e310 " }).map(row => row.id)).toEqual([1]);
+  expect(filterEcfRecords(searchable, { encf: "226" }).map(row => row.id)).toEqual([2, 3]);
+});
+
+test("combines invoice, e-NCF and status filters", () => {
+  expect(filterEcfRecords(searchable, { invoice: " 80300 ", encf: "E32", status: "Aceptado" }).map(row => row.id)).toEqual([2]);
+  expect(filterEcfRecords(searchable, { invoice: "80300", status: "Rechazado" })).toEqual([]);
+});
+
+test("filters by the visible RFCE status rather than its internal ready state", () => {
+  expect(filterEcfRecords(searchable, { status: "Envío por conciliar" }).map(row => row.id)).toEqual([3]);
+});
+
+test("clearing filters restores all records and handles missing values", () => {
+  expect(filterEcfRecords(searchable, { encf: "", invoice: "", status: "" })).toEqual(searchable);
+  expect(filterEcfRecords(searchable, { invoice: "null" })).toEqual([]);
+});
+
+test("finds older records before applying the thirty-record pagination", () => {
+  const records = Array.from({ length: 65 }, (_, i) => ({ id: i + 1, invoice_sequence: i + 1000, creation_date: "2026-12-14T12:00:00Z" }));
+  expect(ecfTablePage(records, 1, 30).records.some(row => row.invoice_sequence === 1000)).toBe(false);
+  const result = ecfTablePage(filterEcfRecords(records, { invoice: "1000" }), 1, 30);
+  expect(result.total).toBe(1);
+  expect(result.records[0].invoice_sequence).toBe(1000);
+});
 
 test.each([
   [2001, 2500, 2214, 286], [36, 55, 47, 8], [2501, 4500, null, 2000],
