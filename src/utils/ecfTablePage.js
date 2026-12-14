@@ -1,7 +1,16 @@
 const numericFields = ["document_type", "authorized_start", "authorized_end", "current", "invoice_sequence", "active"];
 const statusLabels = { accepted: "Aceptado", accepted_conditional: "Aceptado condicional", rejected: "Rechazado", ready: "Listo; pendiente DGII", uncertain: "Resultado incierto", draft: "Borrador", submitted: "Enviado", processing: "En proceso" };
 
+export function remainingNCFs(sequence) {
+  if (sequence.authorized_start == null || sequence.authorized_end == null) return null;
+  const start = Number(sequence.authorized_start), end = Number(sequence.authorized_end);
+  const current = sequence.current == null ? start - 1 : Number(sequence.current);
+  if (![start, end, current].every(Number.isSafeInteger) || start < 1 || end < start) return null;
+  return Math.max(0, end - Math.max(start - 1, current));
+}
+
 function value(row, key) {
+  if (key === "available") return remainingNCFs(row);
   if (key === "status") {
     if (["accepted", "accepted_conditional", "rejected"].includes(row.status)) return row.dgii_status || statusLabels[row.status];
     if (row.rfce_status === "sending") return "Envío por conciliar";

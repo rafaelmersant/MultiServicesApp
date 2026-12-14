@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
-import { ecfTablePage } from "../utils/ecfTablePage";
+import { ecfTablePage, remainingNCFs } from "../utils/ecfTablePage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -313,8 +313,8 @@ class ElectronicInvoices extends Component {
               {this.state.sequenceEnvironment === "prod" && <div className="col-12 mb-2"><small>Puedes agregar próximos rangos autorizados antes de agotar el actual. Se consume primero el rango vigente disponible con menor inicio y luego el siguiente. No se permiten rangos solapados.</small></div>}
             </form>
             {sequences.length ? <React.Fragment><div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
-              {[["document_type", "Tipo"], ["environment", "Ambiente"], ["authorized_start", "Rango DGII"], ["current", "Último reservado"], ["active", "Activa"], ["due_date", "Vencimiento"], ["creation_date", "Fecha agregada"]].map(([key, label]) => this.sortHeader("sequences", key, label))}
-            </tr></thead><tbody>{sequenceListing.records.map(s => <tr key={s.id}><td>{s.document_type}</td><td>{s.environment}</td><td>{s.authorized_start || "—"} – {s.authorized_end || "—"}</td><td>{s.current || "—"}</td><td>{s.active ? "Sí" : "No"}</td><td className="text-nowrap">{this.sequenceDate(s.due_date, true)}</td><td className="text-nowrap">{this.sequenceDate(s.creation_date)}</td></tr>)}</tbody></table></div>
+              {[["document_type", "Tipo"], ["authorized_start", "Rango DGII"], ["current", "Último reservado"], ["available", "NCF disponibles"], ["active", "Activa"], ["due_date", "Vencimiento"], ["creation_date", "Fecha agregada"]].map(([key, label]) => this.sortHeader("sequences", key, label))}
+            </tr></thead><tbody>{sequenceListing.records.map(s => <tr key={s.id}><td>{s.document_type}</td><td>{s.authorized_start || "—"} – {s.authorized_end || "—"}</td><td>{s.current || "—"}</td><td className="text-danger font-weight-bold">{remainingNCFs(s) == null ? "—" : remainingNCFs(s).toLocaleString("es-DO")}</td><td>{s.active ? "Sí" : "No"}</td><td className="text-nowrap">{this.sequenceDate(s.due_date, true)}</td><td className="text-nowrap">{this.sequenceDate(s.creation_date)}</td></tr>)}</tbody></table></div>
               <div className="d-flex align-items-center justify-content-between mb-3">
                 <small>{(sequenceListing.page - 1) * 5 + 1}–{Math.min(sequenceListing.page * 5, sequenceListing.total)} de {sequenceListing.total} rangos</small>
                 <div><button type="button" className="btn btn-sm btn-outline-secondary mr-2" disabled={sequenceListing.page === 1} onClick={() => this.setState({ sequencesPage: sequenceListing.page - 1 })}>Anterior</button>

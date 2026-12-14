@@ -1,4 +1,19 @@
-import { ecfTablePage } from "./ecfTablePage";
+import { ecfTablePage, remainingNCFs } from "./ecfTablePage";
+
+test.each([
+  [2001, 2500, 2214, 286], [36, 55, 47, 8], [2501, 4500, null, 2000],
+  [1, 15, 15, 0], [1, 15, 16, 0], [36, 55, 0, 20], [1, 1, null, 1],
+  [null, 15, null, null], [10, 1, null, null],
+])("counts remaining numbers for %s–%s after %s", (start, end, current, expected) => {
+  expect(remainingNCFs({ authorized_start: start, authorized_end: end, current })).toBe(expected);
+});
+
+test("sorts remaining NCFs numerically while retaining active ranges first", () => {
+  const records = [{ id: 1, active: true, authorized_start: 1, authorized_end: 15, current: 5 },
+    { id: 2, active: true, authorized_start: 1, authorized_end: 100, current: 98 },
+    { id: 3, active: false, authorized_start: 1, authorized_end: 1, current: 1 }];
+  expect(ecfTablePage(records, 1, 5, { key: "available", direction: "asc" }, true).records.map(row => row.id)).toEqual([2, 1, 3]);
+});
 
 const rows = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, active: i === 1 || i === 4,
   document_type: i % 2 ? "31" : "32", authorized_start: i * 100 + 1, authorized_end: (i + 1) * 100,
