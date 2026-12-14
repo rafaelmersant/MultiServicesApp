@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
-import { ecfTablePage, remainingNCFs, filterEcfRecords, ecfStatusText } from "../utils/ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords, ecfStatusText, withPreviousAttempts } from "../utils/ecfTablePage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -35,6 +35,7 @@ class ElectronicInvoices extends Component {
     sequenceType: "32", sequenceEnvironment: "prod", rangeStart: "", rangeEnd: "", dueDate: "",
     recordsPage: 1, sequencesPage: 1,
     recordsFilters: { encf: "", invoice: "", status: "" },
+    numberAudit: null, auditingNumber: false,
     recordsSort: { key: "creation_date", direction: "desc" }, sequencesSort: { key: "creation_date", direction: "desc" },
     fiscalOverrides: "{}", authorizationReference: "", zeroTaxTreatment: "", configuredEnvironment: "", viewEnvironment: "prod"
   };
@@ -55,7 +56,8 @@ class ElectronicInvoices extends Component {
       const [invoices, sequences, sales] = await Promise.all([
         http.get(`${invoiceUrl}/`), http.get(`${sequenceUrl}/`), http.get(`${invoiceUrl}/eligible-sales/`, { params: { environment: this.state.environment, start_date: this.state.salesStartDate || undefined } })
       ]);
-      this.setState({ invoices: invoices.data, sequences: sequences.data, sales: sales.data, loading: false });
+      const records = withPreviousAttempts(invoices.data);
+      this.setState({ invoices: records, sequences: sequences.data, sales: sales.data, loading: false });
     } catch (error) {
       this.setState({ error: this.errorMessage(error, "No fue posible cargar el estado e-CF."), loading: false });
     }
@@ -209,12 +211,26 @@ class ElectronicInvoices extends Component {
   statusText = ecfStatusText;
 
   filterRecords = ({ currentTarget: { name, value } }) => {
-    this.setState(previous => ({ recordsFilters: { ...previous.recordsFilters, [name]: value }, recordsPage: 1 }));
+    this.setState(previous => ({ recordsFilters: { ...previous.recordsFilters, [name]: value }, recordsPage: 1, numberAudit: null }));
+  };
+
+  auditNumber = async () => {
+    this.setState({ auditingNumber: true, numberAudit: null });
+    try {
+      const encf = this.state.recordsFilters.encf.trim().toUpperCase();
+      const { data } = await http.get(`${invoiceUrl}/audit-encf/`, { params: { encf } });
+      if (this.state.recordsFilters.encf.trim().toUpperCase() === encf) this.setState({ numberAudit: data });
+    } catch (error) {
+      this.setState({ error: this.errorMessage(error, "No se pudo verificar el e-NCF.") });
+    } finally { this.setState({ auditingNumber: false }); }
   };
 
   downloadSignedXml = async (invoice, rfce = false) => {
     try {
-      const response = await http.get(`${invoiceUrl}/${invoice.id}/${rfce ? "rfce-xml" : "xml"}/`, { responseType: "blob" });
+      const urlPath = invoice.is_archived
+        ? `${invoiceUrl}/${invoice.record_id}/previous-attempt-xml/?attempt=${invoice.attempt_id}${rfce ? "&rfce=1" : ""}`
+        : `${invoiceUrl}/${invoice.id}/${rfce ? "rfce-xml" : "xml"}/`;
+      const response = await http.get(urlPath, { responseType: "blob" });
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement("a");
       link.href = url;
@@ -363,15 +379,32 @@ class ElectronicInvoices extends Component {
               <div className="col-md-4 mb-2 mb-md-0"><label htmlFor="ecf-filter-encf">e-NCF</label><input id="ecf-filter-encf" name="encf" type="search" className="form-control form-control-sm" placeholder="Buscar e-NCF…" value={this.state.recordsFilters.encf} onChange={this.filterRecords} /></div>
               <div className="col-md-3 mb-2 mb-md-0"><label htmlFor="ecf-filter-invoice">Factura</label><input id="ecf-filter-invoice" name="invoice" type="search" inputMode="numeric" className="form-control form-control-sm" placeholder="Número de factura…" value={this.state.recordsFilters.invoice} onChange={this.filterRecords} /></div>
               <div className="col-md-4 mb-2 mb-md-0"><label htmlFor="ecf-filter-status">Estado</label><select id="ecf-filter-status" name="status" className="form-control form-control-sm" value={this.state.recordsFilters.status} onChange={this.filterRecords}><option value="">Todos</option>{statuses.map(status => <option key={status} value={status}>{status}</option>)}</select></div>
-              <div className="col-md-1"><button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => this.setState({ recordsFilters: { encf: "", invoice: "", status: "" }, recordsPage: 1 })}>Limpiar</button></div>
+              <div className="col-md-1"><button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => this.setState({ recordsFilters: { encf: "", invoice: "", status: "" }, recordsPage: 1, numberAudit: null })}>Limpiar</button></div>
             </div>
+            {/^(?:E31|E32)\d{10}$/i.test(this.state.recordsFilters.encf.trim()) && <button type="button" className="btn btn-sm btn-outline-info mb-2" disabled={this.state.auditingNumber} onClick={this.auditNumber}>{this.state.auditingNumber ? "Verificando…" : "Verificar e-NCF en registros e historial"}</button>}
+            {this.state.numberAudit && <div className="alert alert-info small py-2">
+              <strong>{this.state.numberAudit.encf}</strong>: {this.state.numberAudit.message}
+              {this.state.numberAudit.sources.map((source, index) => <div key={index}>{source.source}: <strong>{source.status || "Sin estado confirmado"}</strong>
+                {source.invoice_sequence && <> · Factura <Link to={`/invoice/${source.invoice_sequence}`}>{source.invoice_sequence}</Link></>}
+                {source.replaced_by_encf && ` · Reemitido como ${source.replaced_by_encf}`}
+                {source.track_id && ` · Track ID: ${source.track_id}`}
+              </div>)}
+              {this.state.numberAudit.ranges.map((range, index) => <div key={index}>Rango autorizado: {range.authorized_start}–{range.authorized_end} · Último reservado: {range.current == null ? "—" : range.current}</div>)}
+              {this.state.numberAudit.warning && <div className="text-danger">{this.state.numberAudit.warning}</div>}
+              <div className="text-muted">Solo consulta registros locales; no reserva ni reenvía comprobantes.</div>
+            </div>}
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
               {[["creation_date", "Fecha y hora"], ["encf", "e-NCF"], ["invoice_sequence", "Factura"], ["status", "Estado"]].map(([key, label]) => this.sortHeader("records", key, label))}<th>Acciones</th>
             </tr></thead><tbody>{invoices.map(invoice => (
               <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td><span title={invoice.track_id ? `Track ID: ${invoice.track_id}` : undefined}>{invoice.encf || "Pendiente"}</span></td><td>{invoice.invoice_sequence ? <Link to={`/invoice/${invoice.invoice_sequence}`}>{invoice.invoice_sequence}</Link> : "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
+                {invoice.is_archived && <div className="small text-muted">Intento anterior{invoice.replaced_by_encf ? ` · Reemitido como ${invoice.replaced_by_encf}` : " · Reemisión pendiente"}</div>}
                 {!["accepted", "accepted_conditional"].includes(invoice.status) && invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
               </td><td className="text-nowrap">
+                {invoice.is_archived ? <React.Fragment>
+                  {invoice.has_signed_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice)}>XML anterior</button>}
+                  {invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice, true)}>RFCE anterior</button>}
+                </React.Fragment> : <React.Fragment>
                 {invoice.status === "rejected" && invoice.environment === "prod" && ["31", "32"].includes(invoice.document_type) && invoice.invoice && <button disabled={busy} title="Regenera, firma y envía con un nuevo e-NCF; conserva el intento rechazado." className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice)}>Reintentar rechazado</button>}
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
@@ -389,6 +422,7 @@ class ElectronicInvoices extends Component {
                 {invoice.status === "ready" && !(invoice.document_type === "32" && Number(invoice.invoice_total) < 250000) && <button disabled={busy || Boolean(this.getCertificationOrderBlock(invoice))} title={this.getCertificationOrderBlock(invoice) || "Enviar e-CF según la secuencia DGII."} className="btn btn-sm btn-warning mr-1" onClick={() => this.act(invoice, "send", "e-CF enviado; TrackId registrado.")}>Enviar e-CF</button>}
                 {invoice.track_id && ["submitted", "processing", "uncertain"].includes(invoice.status) && <button disabled={busy} className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.act(invoice, "query-result", "Estado DGII consultado.")}>Consultar</button>}
                 {["accepted", "accepted_conditional"].includes(invoice.status) && invoice.environment === "cert" && invoice.representation_identity_current === false ? <span className="badge badge-warning" title="El XML firmado no coincide con los datos legales actuales; se requiere un nuevo e-CF.">RI bloqueada: identidad firmada distinta</span> : ["accepted", "accepted_conditional"].includes(invoice.status) && (invoice.has_representation_pdf ? <button className="btn btn-sm btn-success" onClick={() => this.downloadRepresentation(invoice)}>PDF RI</button> : <button disabled={busy} className="btn btn-sm btn-outline-success" onClick={() => this.buildRepresentation(invoice)}>Generar RI</button>)}
+                </React.Fragment>}
               </td></tr>
             ))}</tbody></table></div> : <p>No hay registros e-CF que coincidan con la búsqueda.</p>}
             {listing.total > 0 && <div className="d-flex align-items-center justify-content-between mb-3">

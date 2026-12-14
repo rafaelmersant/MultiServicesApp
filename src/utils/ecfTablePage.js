@@ -1,6 +1,10 @@
 const numericFields = ["document_type", "authorized_start", "authorized_end", "current", "invoice_sequence", "active"];
 const statusLabels = { accepted: "Aceptado", accepted_conditional: "Aceptado condicional", rejected: "Rechazado", ready: "Listo; pendiente DGII", uncertain: "Resultado incierto", draft: "Borrador", submitted: "Enviado", processing: "En proceso" };
 
+export function withPreviousAttempts(records) {
+  return records.reduce((all, record) => all.concat(record, record.previous_attempts || []), []);
+}
+
 export function remainingNCFs(sequence) {
   if (sequence.authorized_start == null || sequence.authorized_end == null) return null;
   const start = Number(sequence.authorized_start), end = Number(sequence.authorized_end);

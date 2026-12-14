@@ -1,4 +1,15 @@
-import { ecfTablePage, remainingNCFs, filterEcfRecords } from "./ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords, withPreviousAttempts } from "./ecfTablePage";
+
+test("archived rejected e-NCFs stay searchable after their sale is accepted with another number", () => {
+  const previous = { id: "attempt-1", encf: "E310000000034", status: "rejected", is_archived: true };
+  const records = [{ id: 1, encf: "E310000000043", status: "accepted", previous_attempts: [previous] }];
+  const visible = withPreviousAttempts(records);
+  expect(visible).toHaveLength(2);
+  expect(filterEcfRecords(visible, { encf: "E310000000034" })).toEqual([previous]);
+  expect(filterEcfRecords(visible, { status: "Aceptado" })).toHaveLength(1);
+  expect(filterEcfRecords(visible, { status: "Rechazado" })).toEqual([previous]);
+  expect(records).toHaveLength(1);
+});
 
 const searchable = [
   { id: 1, encf: "E310000000034", invoice_sequence: 79784, status: "rejected" },
