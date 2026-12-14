@@ -1,4 +1,5 @@
 import React, { Component } from "react";
+import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
 import { ecfTablePage } from "../utils/ecfTablePage";
 import http from "../services/httpService";
@@ -360,12 +361,12 @@ class ElectronicInvoices extends Component {
             <h5 className="mt-4">Registros e-CF y flujo</h5>
             <select className="form-control mb-3" value={this.state.viewEnvironment} onChange={e => this.setState({ viewEnvironment: e.target.value, recordsPage: 1 })}><option value="prod">Producción</option></select>
             {invoices.length ? <div className="table-responsive"><table className="table table-sm table-striped"><thead><tr>
-              {[["creation_date", "Fecha y hora"], ["encf", "e-NCF"], ["document_type", "Tipo / ambiente"], ["invoice_sequence", "Factura"], ["status", "Estado"], ["track_id", "Track ID"]].map(([key, label]) => this.sortHeader("records", key, label))}<th>Acciones</th>
+              {[["creation_date", "Fecha y hora"], ["encf", "e-NCF"], ["invoice_sequence", "Factura"], ["status", "Estado"]].map(([key, label]) => this.sortHeader("records", key, label))}<th>Acciones</th>
             </tr></thead><tbody>{invoices.map(invoice => (
-              <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td>{invoice.encf || "Pendiente"}</td><td>{invoice.document_type} / {invoice.environment}</td><td>{invoice.invoice_sequence || "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
+              <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td><span title={invoice.track_id ? `Track ID: ${invoice.track_id}` : undefined}>{invoice.encf || "Pendiente"}</span></td><td>{invoice.invoice_sequence ? <Link to={`/invoice/${invoice.invoice_sequence}`}>{invoice.invoice_sequence}</Link> : "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
                 {!["accepted", "accepted_conditional"].includes(invoice.status) && invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
-              </td><td>{invoice.track_id || "—"}</td><td className="text-nowrap">
+              </td><td className="text-nowrap">
                 {invoice.status === "rejected" && invoice.environment === "prod" && ["31", "32"].includes(invoice.document_type) && invoice.invoice && <button disabled={busy} title="Regenera, firma y envía con un nuevo e-NCF; conserva el intento rechazado." className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice)}>Reintentar rechazado</button>}
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
