@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../utils/apiErrorMessage";
-import { ecfTablePage, remainingNCFs, filterEcfRecords, ecfStatusText, withPreviousAttempts } from "../utils/ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords, ecfStatusText, withPreviousAttempts, rejectedRetryMode } from "../utils/ecfTablePage";
 import http from "../services/httpService";
 import { getCurrentUser } from "../services/authService";
 import { environment } from "../settings";
@@ -203,9 +203,10 @@ class ElectronicInvoices extends Component {
     return this.run("Reintento habilitado; pulsa Enviar RFCE.", () => http.post(`${invoiceUrl}/${invoice.id}/authorize-rfce-retry/`, { confirm_encf: invoice.encf }));
   };
 
-  retryRejected = invoice => {
-    if (!window.confirm(`Se regenerará y firmará el comprobante de la factura ${invoice.invoice_sequence || invoice.invoice} usando un NUEVO e-NCF autorizado. Se conservará el intento rechazado ${invoice.encf}. No se duplicará la venta ni se moverá inventario. ¿Continuar?`)) return;
-    return this.run("Reintento procesado.", () => http.post(`${invoiceUrl}/${invoice.id}/retry-rejected/`, { confirm_encf: invoice.encf }, { timeout: 120000 }));
+  retryRejected = (invoice, mode = "check") => {
+    const operation = mode === "same" ? `conservando el MISMO e-NCF ${invoice.encf}` : "usando un NUEVO e-NCF autorizado";
+    if (mode !== "check" && !window.confirm(`Se consultará DGII nuevamente. Si confirma el permiso correspondiente, se regenerará, firmará y enviará el comprobante ${operation}. Se conservará el intento anterior. No se duplicará la venta ni se moverá inventario. ¿Ya corregiste la causa y deseas continuar?`)) return;
+    return this.run(mode === "check" ? "Permiso de reutilización consultado." : "Reintento procesado.", () => http.post(`${invoiceUrl}/${invoice.id}/retry-rejected/`, { confirm_encf: invoice.encf, mode }, { timeout: 120000 }));
   };
 
   statusText = ecfStatusText;
@@ -398,14 +399,18 @@ class ElectronicInvoices extends Component {
             </tr></thead><tbody>{invoices.map(invoice => (
               <tr key={invoice.id}><td className="text-nowrap">{invoice.creation_date ? new Date(invoice.creation_date).toLocaleString("es-DO", { timeZone: "America/Santo_Domingo" }) : "—"}</td><td><span title={invoice.track_id ? `Track ID: ${invoice.track_id}` : undefined}>{invoice.encf || "Pendiente"}</span></td><td>{invoice.invoice_sequence ? <Link to={`/invoice/${invoice.invoice_sequence}`}>{invoice.invoice_sequence}</Link> : "—"}</td><td style={{ minWidth: "165px", maxWidth: "280px" }}>
                 {this.statusText(invoice)}
-                {invoice.is_archived && <div className="small text-muted">Intento anterior{invoice.replaced_by_encf ? ` · Reemitido como ${invoice.replaced_by_encf}` : " · Reemisión pendiente"}</div>}
+                {invoice.is_archived && <div className="small text-muted">Intento anterior{invoice.replaced_by_encf === invoice.encf ? " · Mismo e-NCF conservado" : invoice.replaced_by_encf ? ` · Reemitido como ${invoice.replaced_by_encf}` : " · Reemisión pendiente"}</div>}
                 {!["accepted", "accepted_conditional"].includes(invoice.status) && invoiceResultDetail(invoice) && <details className="small mt-1" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}><summary className="text-info" style={{ cursor: "pointer" }}>Ver detalle</summary><div style={{ whiteSpace: "pre-wrap" }}>{invoiceResultDetail(invoice)}</div></details>}
               </td><td className="text-nowrap">
                 {invoice.is_archived ? <React.Fragment>
                   {invoice.has_signed_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice)}>XML anterior</button>}
                   {invoice.has_rfce_xml && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.downloadSignedXml(invoice, true)}>RFCE anterior</button>}
                 </React.Fragment> : <React.Fragment>
-                {invoice.status === "rejected" && invoice.environment === "prod" && ["31", "32"].includes(invoice.document_type) && invoice.invoice && <button disabled={busy} title="Regenera, firma y envía con un nuevo e-NCF; conserva el intento rechazado." className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice)}>Reintentar rechazado</button>}
+                {invoice.status === "rejected" && invoice.environment === "prod" && ["31", "32"].includes(invoice.document_type) && invoice.invoice && (rejectedRetryMode(invoice) !== "unavailable" ? <React.Fragment>
+                  {rejectedRetryMode(invoice) === "same" && <button disabled={busy} className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice, "same")}>Reintentar mismo e-NCF</button>}
+                  {rejectedRetryMode(invoice) === "new" && <button disabled={busy} className="btn btn-sm btn-outline-warning mr-1" onClick={() => this.retryRejected(invoice, "new")}>Reemitir con nuevo e-NCF</button>}
+                  <button disabled={busy} title="Consulta DGII sin reservar ni enviar comprobantes." className="btn btn-sm btn-outline-primary mr-1" onClick={() => this.retryRejected(invoice, "check")}>Verificar reutilización</button>
+                </React.Fragment> : <span className="small text-muted mr-2">Actualiza el backend para verificar reutilización.</span>)}
                 {!invoice.encf && <button disabled={busy} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.updateDraft(invoice)}>Aplicar ajustes fiscales</button>}
                 {!invoice.encf && !sequenceAvailable(invoice) && <span className="badge badge-secondary mr-2">Pendiente de rango autorizado</span>}
                 {!invoice.encf && <button title="Requiere un rango autorizado vigente" disabled={busy || !sequenceAvailable(invoice)} className="btn btn-sm btn-outline-secondary mr-1" onClick={() => this.reserve(invoice)}>Reservar</button>}

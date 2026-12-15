@@ -5,6 +5,11 @@ export function withPreviousAttempts(records) {
   return records.reduce((all, record) => all.concat(record, record.previous_attempts || []), []);
 }
 
+export function rejectedRetryMode(record) {
+  if (!Object.prototype.hasOwnProperty.call(record, "dgii_sequence_used")) return "unavailable";
+  return record.dgii_sequence_used === false ? "same" : record.dgii_sequence_used === true ? "new" : "check";
+}
+
 export function remainingNCFs(sequence) {
   if (sequence.authorized_start == null || sequence.authorized_end == null) return null;
   const start = Number(sequence.authorized_start), end = Number(sequence.authorized_end);

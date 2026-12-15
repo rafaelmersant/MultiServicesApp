@@ -1,4 +1,12 @@
-import { ecfTablePage, remainingNCFs, filterEcfRecords, withPreviousAttempts } from "./ecfTablePage";
+import { ecfTablePage, remainingNCFs, filterEcfRecords, withPreviousAttempts, rejectedRetryMode } from "./ecfTablePage";
+
+test.each([[false, "same"], [true, "new"], [null, "check"], ["false", "check"], [0, "check"]])("rejected retry mode requires explicit DGII boolean %s", (value, expected) => {
+  expect(rejectedRetryMode({ dgii_sequence_used: value })).toBe(expected);
+});
+
+test("blocks new retry controls until the backend supports reuse verification", () => {
+  expect(rejectedRetryMode({})).toBe("unavailable");
+});
 
 test("archived rejected e-NCFs stay searchable after their sale is accepted with another number", () => {
   const previous = { id: "attempt-1", encf: "E310000000034", status: "rejected", is_archived: true };
